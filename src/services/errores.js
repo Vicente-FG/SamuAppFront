@@ -7,6 +7,21 @@ export class ErrorPrediccion extends Error {
   }
 }
 
+/**
+ * Error del subsistema de identidad.
+ *
+ * Comparte la taxonomia de codigos del contrato §4.9, de modo que la
+ * interfaz puede tratar igual un fallo de autenticacion y uno de prediccion.
+ */
+export class ErrorAutenticacion extends Error {
+  constructor(mensaje, { codigo = 'internal', causa = null } = {}) {
+    super(mensaje)
+    this.name = 'ErrorAutenticacion'
+    this.codigo = codigo
+    this.causa = causa
+  }
+}
+
 // Mensajes alineados con la tabla de errores de §4.9.
 export const MENSAJES_ERROR = {
   unauthenticated:
@@ -19,4 +34,15 @@ export const MENSAJES_ERROR = {
   'deadline-exceeded': 'La inferencia excedió el tiempo máximo. Reintenta.',
   internal: 'Ocurrió un error no controlado en el servicio de predicción.',
   unavailable: 'No fue posible contactar el servicio de predicción.',
+}
+
+// Mensajes propios del subsistema de identidad (HU-01).
+export const MENSAJES_ACCESO = {
+  'invalid-argument': 'Los datos ingresados no son válidos. Revisa el formulario.',
+  unauthenticated: 'Las credenciales no son válidas.',
+  'permission-denied': 'Tu rol no tiene permiso para esta operación.',
+  'failed-precondition':
+    'El inicio de sesión está delegado a Firebase Authentication en esta configuración.',
+  unavailable: 'No fue posible contactar el servicio de identidad.',
+  internal: 'Ocurrió un error no controlado durante el inicio de sesión.',
 }
