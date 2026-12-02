@@ -21,11 +21,12 @@ export function puedeCompartir() {
  *
  * Flujo:
  *   1. POST /api/v1/predictions/{id}/share  -> { html, accion: 'generar_pdf' }
- *   2. html2canvas(contenedor) -> imagen PNG de la página
- *   3. jsPDF -> insertar la imagen
- *   4. pdf.save() -> dispara la descarga del usuario
+ *   2. el HTML se inserta en un contenedor temporal fuera de pantalla
+ *   3. html2canvas(contenedor) -> imagen PNG de la página
+ *   4. jsPDF -> insertar la imagen
+ *   5. pdf.save() -> dispara la descarga del usuario
  */
-export async function compartirPrediccionPDF(predictionId, contenedorId = 'panel-resultados') {
+export async function compartirPrediccionPDF(predictionId) {
   if (!predictionId) {
     throw new ErrorPrediccion(
       'No hay una predicción identificada para generar el reporte PDF.',

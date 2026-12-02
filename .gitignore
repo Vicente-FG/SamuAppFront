@@ -1,6 +1,30 @@
+# Dependencias y artefactos de construccion
+node_modules/
+dist/
+.vite/
+*.local
+
+# Variables de entorno (NUNCA subir credenciales)
+.env
+.env.*
+!.env.example
+
 # Archivos SOLO locales del entorno de desarrollo.
 # No existen en el repositorio de produccion ni los lee el build de Render.
 .env.local
 .env.desarrollo.local
 .env.desarrollo
 vite.config.local.mjs
+
+# Logs y cobertura
+*.log
+npm-debug.log*
+coverage/
+.nyc_output/
+
+# Editores y sistema operativo
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
