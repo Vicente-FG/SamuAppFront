@@ -1,0 +1,6 @@
+# Archivos SOLO locales del entorno de desarrollo.
+# No existen en el repositorio de produccion ni los lee el build de Render.
+.env.local
+.env.desarrollo.local
+.env.desarrollo
+vite.config.local.mjs

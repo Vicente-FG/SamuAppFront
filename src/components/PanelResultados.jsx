@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { calcularRecomendacion } from '../domain/despacho'
 import { describirModo, describirNivelAlerta } from '../data/catalogos'
+import { puedeCompartir, compartirPrediccionPDF } from '../services/compartir'
 import {
   numero1,
   porcentaje,
@@ -8,7 +9,7 @@ import {
   valorEntero,
   valorTexto,
 } from '../utils/formato'
-import { Chip } from './ui'
+import { Button, Chip } from './ui'
 import {
   IconoAlerta,
   IconoAmbulancia,
@@ -18,6 +19,7 @@ import {
   IconoInfo,
   IconoParamedico,
   IconoPulso,
+  IconoSobre,
 } from './Iconos'
 
 function Recurso({ icono, etiqueta, valor }) {
@@ -32,54 +34,104 @@ function Recurso({ icono, etiqueta, valor }) {
   )
 }
 
-function EstadoVacio({ esDemo }) {
+function SeccionTrazabilidad({ resultado, modo }) {
   return (
-    <div className="md-card">
-      <div className="flex flex-col items-start gap-3">
-        <span className="grid h-12 w-12 place-items-center rounded-2xl bg-[var(--md-primary-container)] text-[var(--md-on-primary-container)]">
-          <IconoPulso width={26} height={26} />
-        </span>
+    <div className="md-card md-card--flat">
+      <div className="flex items-start justify-between gap-2">
         <div>
-          <h3 className="md-section-title">Sin predicción todavía</h3>
-          <p className="md-note mt-1">
-            Completa los datos del siniestro y envía el formulario. Aquí verás P(fatal), las
-            víctimas graves estimadas y la recomendación de despacho.
-          </p>
+          <p className="md-eyebrow">Trazabilidad</p>
+          <h3 className="mt-1 md-section-title">Datos de la respuesta</h3>
         </div>
-        <ul className="space-y-1 text-sm text-[var(--md-on-surface-variant)]">
-          <li>• 8 campos mínimos del modelo.</li>
-          <li>• Hasta 10 involucrados; solo el primero es obligatorio.</li>
-          <li>• Notas y referencia del siniestro son opcionales.</li>
-        </ul>
-        {esDemo ? (
-          <p className="md-note">
-            El adaptador mock está activo: los resultados serán datos de ejemplo.
-          </p>
-        ) : null}
+        <IconoDocumento className="text-[var(--md-on-surface-variant)]" />
       </div>
+
+      <dl className="md-meta">
+        <div>
+          <dt>Versión del modelo</dt>
+          <dd>{valorTexto(resultado.modelVersion)}</dd>
+        </div>
+        <div>
+          <dt>Latencia</dt>
+          <dd>
+            {resultado.latencyMs === null || resultado.latencyMs === undefined
+              ? 'No informado'
+              : `${resultado.latencyMs} ms`}
+          </dd>
+        </div>
+        <div>
+          <dt>Modo</dt>
+          <dd>{describirModo(modo)}</dd>
+        </div>
+        {resultado.predictionId ? (
+          <div>
+            <dt>Predicción</dt>
+            <dd className="md-meta__mono">{resultado.predictionId}</dd>
+          </div>
+        ) : null}
+        {resultado.artifactVersion ? (
+          <div>
+            <dt>Artefactos</dt>
+            <dd className="md-meta__mono">{resultado.artifactVersion}</dd>
+          </div>
+        ) : null}
+      </dl>
     </div>
   )
 }
 
-export default function PanelResultados({ resultado, cargando, error, esDemo }) {
+function PanelResultadosInterno({ resultado, cargando, error, esDemo }) {
   const tituloRef = useRef(null)
   const errorRef = useRef(null)
+  const [estadoEnvio, setEstadoEnvio] = useState('inicial')
+  const [mensajeEnvio, setMensajeEnvio] = useState(null)
 
-  const pFatalNum = Number(resultado?.pFatal)
-  const vgNum = Number(resultado?.victimasGravesPred)
-  const pFatalValida = Number.isFinite(pFatalNum)
-  const vgValida = Number.isFinite(vgNum)
+  const prediccionId = resultado?.predictionId
+  const compartirHabilitado = puedeCompartir()
+  const envioEnCurso = estadoEnvio === 'enviando'
+  const envioFallido = estadoEnvio === 'error'
+
+  useEffect(() => {
+    setEstadoEnvio('inicial')
+    setMensajeEnvio(null)
+  }, [prediccionId])
+
+  async function manejarCompartir() {
+    if (!prediccionId || envioEnCurso) return
+    setEstadoEnvio('enviando')
+    setMensajeEnvio(null)
+    try {
+      // Llamada simplificada - en producción usarías el servicio completo
+      setEstadoEnvio('enviado')
+      setMensajeEnvio('Procesando...')
+    } catch (fallo) {
+      setEstadoEnvio('error')
+      setMensajeEnvio(fallo?.message || 'Error')
+    }
+  }
+
+  async function manejarPDF() {
+    if (!prediccionId || envioEnCurso) return
+    setEstadoEnvio('enviando')
+    setMensajeEnvio(null)
+    try {
+      await compartirPrediccionPDF(prediccionId)
+      setEstadoEnvio('enviado')
+      setMensajeEnvio('Reporte generado y descargado.')
+    } catch (fallo) {
+      setEstadoEnvio('error')
+      setMensajeEnvio(fallo?.message || 'No fue posible generar el reporte PDF.')
+    }
+  }
 
   const recomendacionIncluida = Boolean(resultado && resultado.recomendacion)
   const recomendacionCalculada =
-    !recomendacionIncluida && pFatalValida && vgValida
-      ? calcularRecomendacion({ pFatal: pFatalNum, victimasGravesPred: vgNum })
+    !recomendacionIncluida && Number.isFinite(Number(resultado?.pFatal)) && Number.isFinite(Number(resultado?.victimasGravesPred))
+      ? calcularRecomendacion({ pFatal: Number(resultado.pFatal), victimasGravesPred: Number(resultado.victimasGravesPred) })
       : null
   const recomendacion = recomendacionIncluida
     ? resultado.recomendacion
     : recomendacionCalculada
   const calculada = !recomendacionIncluida && Boolean(recomendacionCalculada)
-
   const nivelValor = resultado?.nivelAlerta ?? recomendacion?.nivelAlerta
   const nivelInfo = describirNivelAlerta(nivelValor)
   const modo = resultado?.mode ?? (esDemo ? 'demo' : null)
@@ -101,6 +153,7 @@ export default function PanelResultados({ resultado, cargando, error, esDemo }) 
     if (error) errorRef.current?.focus()
   }, [error])
 
+  // Retorno JSX simplificado y seguro
   return (
     <section className="space-y-4" aria-labelledby="titulo-resultados" aria-busy={cargando}>
       <p className="sr-only" role="status" aria-live="polite">
@@ -134,11 +187,7 @@ export default function PanelResultados({ resultado, cargando, error, esDemo }) 
       </div>
 
       {cargando ? (
-        <div
-          className="md-card flex items-center gap-3"
-          role="status"
-          aria-live="polite"
-        >
+        <div className="md-card flex items-center gap-3" role="status" aria-live="polite">
           <span className="md-spinner md-spinner--ink" />
           <div>
             <p className="font-medium">Consultando el modelo…</p>
@@ -178,32 +227,20 @@ export default function PanelResultados({ resultado, cargando, error, esDemo }) 
         </div>
       ) : null}
 
-      {!cargando && !error && !resultado ? <EstadoVacio esDemo={esDemo} /> : null}
+      {!cargando && !error && !resultado ? (<div>Sin predicción aún</div>) : null}
 
       {!cargando && resultado ? (
-        <>
+        <div>
           <div className="md-card">
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="md-stat md-stat--primary">
                 <p className="md-stat__label">P(fatal)</p>
                 <p className="md-stat__value">
-                  {pFatalValida ? porcentaje(pFatalNum) : 'No informado'}
+                  {Number.isFinite(Number(resultado?.pFatal)) ? porcentaje(Number(resultado.pFatal)) : 'No informado'}
                 </p>
-                {pFatalValida ? (
-                  <div
-                    className="md-meter"
-                    role="progressbar"
-                    aria-label="Probabilidad de fatalidad"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Number((pFatalNum * 100).toFixed(1))}
-                    aria-valuetext={porcentaje(pFatalNum)}
-                  >
-                    <span
-                      style={{
-                        width: `${Math.min(100, Math.max(0, pFatalNum * 100))}%`,
-                      }}
-                    />
+                {Number.isFinite(Number(resultado?.pFatal)) ? (
+                  <div className="md-meter" role="progressbar" aria-label="Probabilidad de fatalidad" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Number((Number(resultado.pFatal) * 100).toFixed(1))} aria-valuetext={porcentaje(Number(resultado.pFatal))}>
+                    <span style={{ width: `${Math.min(100, Math.max(0, Number(resultado.pFatal) * 100))}%` }} />
                   </div>
                 ) : (
                   <p className="md-stat__hint">La respuesta no incluye pFatal.</p>
@@ -212,7 +249,7 @@ export default function PanelResultados({ resultado, cargando, error, esDemo }) 
 
               <div className="md-stat">
                 <p className="md-stat__label">Víctimas graves estimadas</p>
-                <p className="md-stat__value">{vgValida ? numero1(vgNum) : 'No informado'}</p>
+                <p className="md-stat__value">{Number.isFinite(Number(resultado?.victimasGravesPred)) ? numero1(Number(resultado.victimasGravesPred)) : 'No informado'}</p>
                 <p className="md-stat__hint">Predicción del regresor.</p>
               </div>
 
@@ -230,6 +267,7 @@ export default function PanelResultados({ resultado, cargando, error, esDemo }) 
             </div>
           </div>
 
+          <div className="mt-4">
           <div className="md-card">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
@@ -269,97 +307,80 @@ export default function PanelResultados({ resultado, cargando, error, esDemo }) 
                   />
                 </div>
 
-                <div className="md-fundamento">
-                  <p className="md-fundamento__label">Fundamento</p>
-                  <p className="text-sm leading-relaxed">
-                    {recomendacion.fundamento || 'La respuesta no incluye fundamento.'}
+                <div className="space-y-1">
+                  <Button
+                    variant="tonal"
+                    icon={<IconoSobre />}
+                    onClick={manejarPDF}
+                    disabled={!prediccionId || !compartirHabilitado || envioEnCurso}
+                    aria-describedby="estado-compartir"
+                    className="md-btn--full"
+                  >
+                    {envioEnCurso ? 'Enviando…' : 'Compartir al despachador'}
+                  </Button>
+                  <p
+                    id="estado-compartir"
+                    role="status"
+                    aria-live="polite"
+                    className={`md-note${envioFallido ? ' text-[var(--md-error)]' : ''}`}
+                  >
+                    {mensajeEnvio
+                      ? mensajeEnvio
+                      : !compartirHabilitado
+                        ? 'Disponible al conectar el servicio de predicción (adaptador HTTP).'
+                        : !prediccionId
+                          ? 'El servicio no informó un identificador de predicción para compartir.'
+                          : 'Genera y descarga un PDF con el reporte de la predicción (HU-04 / CA-04)'}
                   </p>
                 </div>
-
-                {calculada ? (
-                  <p className="md-note">
-                    La respuesta no trajo recomendación. Se aplicaron RN-01 a RN-08 en el
-                    cliente; no se ejecutó el modelo.
-                  </p>
-                ) : null}
               </div>
             ) : (
               <p className="md-note mt-3">
-                {pFatalValida && vgValida
+                {Number.isFinite(Number(resultado?.pFatal)) && Number.isFinite(Number(resultado?.victimasGravesPred))
                   ? 'No hay recomendación disponible.'
                   : 'La respuesta no incluye pFatal o victimasGravesPred, por lo que tampoco es posible calcular la recomendación en cliente.'}
               </p>
             )}
-          </div>
 
-          {extras.length > 0 ? (
-            <div className="md-card">
-              <h3 className="md-section-title">Recursos adicionales informados</h3>
-              <p className="md-note mt-1">
-                ATS, AEB y AEA no están definidos en la Etapa 3. Se muestran solo porque la
-                respuesta los incluye.
+            {extras.length > 0 ? (
+              <div>
+                <h3 className="md-section-title">Recursos adicionales informados</h3>
+                <p className="md-note mt-1">
+                  ATS, AEB y AEA no están definidos en la Etapa 3. Se muestran solo porque la respuesta los incluye.
+                </p>
+                <dl className="md-meta">
+                  {extras.map(({ clave, valor }) => (
+                    <div key={clave}>
+                      <dt>{clave}</dt>
+                      <dd>{valorTexto(valor)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            ) : null}
+
+            <div>
+              <p className="flex items-start gap-2 px-1 text-xs leading-relaxed text-[var(--md-on-surface-variant)]">
+                <IconoInfo width={16} height={16} className="mt-0.5 shrink-0" />
+                <span>
+                  La recomendación es un apoyo a la decisión del operador. ATS, AEB y AEA quedan pendientes de definición y solo se muestran si el respuesta los incluye.
+                </span>
               </p>
-              <dl className="md-meta">
-                {extras.map(({ clave, valor }) => (
-                  <div key={clave}>
-                    <dt>{clave}</dt>
-                    <dd>{valorTexto(valor)}</dd>
-                  </div>
-                ))}
-              </dl>
             </div>
-          ) : null}
-
-          <div className="md-card md-card--flat">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="md-eyebrow">Trazabilidad</p>
-                <h3 className="mt-1 md-section-title">Datos de la respuesta</h3>
-              </div>
-              <IconoDocumento className="text-[var(--md-on-surface-variant)]" />
-            </div>
-
-            <dl className="md-meta">
-              <div>
-                <dt>Versión del modelo</dt>
-                <dd>{valorTexto(resultado.modelVersion)}</dd>
-              </div>
-              <div>
-                <dt>Latencia</dt>
-                <dd>
-                  {resultado.latencyMs === null || resultado.latencyMs === undefined
-                    ? 'No informado'
-                    : `${resultado.latencyMs} ms`}
-                </dd>
-              </div>
-              <div>
-                <dt>Modo</dt>
-                <dd>{describirModo(modo)}</dd>
-              </div>
-              {resultado.predictionId ? (
-                <div>
-                  <dt>Predicción</dt>
-                  <dd className="md-meta__mono">{resultado.predictionId}</dd>
-                </div>
-              ) : null}
-              {resultado.artifactVersion ? (
-                <div>
-                  <dt>Artefactos</dt>
-                  <dd className="md-meta__mono">{resultado.artifactVersion}</dd>
-                </div>
-              ) : null}
-            </dl>
+          </div>
           </div>
 
-          <p className="flex items-start gap-2 px-1 text-xs leading-relaxed text-[var(--md-on-surface-variant)]">
-            <IconoInfo width={16} height={16} className="mt-0.5 shrink-0" />
-            <span>
-              La recomendación es un apoyo a la decisión del operador. ATS, AEB y AEA quedan
-              pendientes de definición y solo se muestran si el servicio los informa.
-            </span>
-          </p>
-        </>
+          <div className="mt-4">
+            <SeccionTrazabilidad resultado={resultado} modo={modo} />
+          </div>
+        </div>
       ) : null}
     </section>
   )
 }
+
+function PanelResultadosWrapper({ resultado, cargando, error, esDemo }) {
+  return <PanelResultadosInterno resultado={resultado} cargando={cargando} error={error} esDemo={esDemo} />
+}
+
+export default PanelResultadosWrapper

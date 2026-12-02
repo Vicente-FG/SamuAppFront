@@ -227,7 +227,9 @@ export function Button({
 }) {
   return (
     <button type={type} className={`md-btn md-btn--${variant} ${className}`} {...props}>
-      {icon ? <span className="md-btn__icon">{icon}</span> : null}
+      {icon ? (
+        <span className="md-btn__icon" style={{ verticalAlign: 'middle', marginRight: '5px' }}>{icon}</span>
+      ) : null}
       {children}
     </button>
   )
