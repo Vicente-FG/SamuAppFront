@@ -18,7 +18,6 @@ import {
   IconoHospital,
   IconoInfo,
   IconoParamedico,
-  IconoPulso,
   IconoSobre,
 } from './Iconos'
 
@@ -94,20 +93,6 @@ function PanelResultadosInterno({ resultado, cargando, error, esDemo }) {
     setEstadoEnvio('inicial')
     setMensajeEnvio(null)
   }, [prediccionId])
-
-  async function manejarCompartir() {
-    if (!prediccionId || envioEnCurso) return
-    setEstadoEnvio('enviando')
-    setMensajeEnvio(null)
-    try {
-      // Llamada simplificada - en producción usarías el servicio completo
-      setEstadoEnvio('enviado')
-      setMensajeEnvio('Procesando...')
-    } catch (fallo) {
-      setEstadoEnvio('error')
-      setMensajeEnvio(fallo?.message || 'Error')
-    }
-  }
 
   async function manejarPDF() {
     if (!prediccionId || envioEnCurso) return
