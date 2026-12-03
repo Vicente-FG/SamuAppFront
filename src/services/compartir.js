@@ -1,5 +1,10 @@
-import { ErrorPrediccion, MENSAJES_ERROR } from './errores'
+import { ErrorPrediccion } from './errores'
 import { ES_MODO_DEMO } from './prediccion'
+import { obtenerToken } from './auth/token'
+import { construirUrl, exigirUrlBase, leerError, leerJson, pedir } from './http'
+
+/** Ancho en pixeles de una hoja A4 a 96 dpi: el ancho de la captura. */
+const ANCHO_A4_PX = 794
 
 /**
  * Indica si el flujo de compartir está disponible.
@@ -12,79 +17,70 @@ export function puedeCompartir() {
 }
 
 /**
- * Genera y descarga un PDF con la información de la predicción.
+ * Construye la URL del endpoint que entrega el reporte de una predicción.
  *
- * Envía el ID de la predicción al backend, el cual responde con el HTML
- * formateado. El frontend usa html2canvas + jsPDF para convertir ese HTML
- * a un PDF en formato A4 de una página y dispara la descarga en el
- * navegador del usuario.
+ * La ruta es absoluta a propósito: una ruta relativa la resolvería el
+ * navegador contra el host que sirve la SPA y no contra el backend, y el
+ * servicio respondería con la página de inicio en lugar del reporte.
  *
- * Flujo:
- *   1. POST /api/v1/predictions/{id}/share  -> { html, accion: 'generar_pdf' }
- *   2. el HTML se inserta en un contenedor temporal fuera de pantalla
- *   3. html2canvas(contenedor) -> imagen PNG de la página
- *   4. jsPDF -> insertar la imagen
- *   5. pdf.save() -> dispara la descarga del usuario
+ * @param {string} predictionId identificador de la predicción.
+ * @returns {string} URL absoluta del servicio.
  */
-export async function compartirPrediccionPDF(predictionId) {
-  if (!predictionId) {
-    throw new ErrorPrediccion(
-      'No hay una predicción identificada para generar el reporte PDF.',
-      { codigo: 'failed-precondition' },
-    )
-  }
+function urlReporte(predictionId) {
+  const base = exigirUrlBase()
+  const ruta = String(import.meta.env.VITE_API_PREDICT_PATH ?? '/api/v1/predictions').trim()
+  const prefijo = ruta.endsWith('/') ? ruta.slice(0, -1) : ruta
+  return construirUrl(`${prefijo}/${encodeURIComponent(predictionId)}/share`, base)
+}
 
-  let respuesta
-  try {
-    respuesta = await fetch(`/api/v1/predictions/${predictionId}/share`, {
-      method: 'POST',
-      headers: { Accept: 'application/json' },
-    })
-  } catch (causa) {
-    throw new ErrorPrediccion(MENSAJES_ERROR.unavailable, {
-      codigo: 'unavailable',
-      causa,
-    })
-  }
-
-  if (!respuesta.ok) {
-    const codigo = respuesta.status // 404, 401, 500, etc.
-    let detalle = ''
-    try {
-      const json = await respuesta.json()
-      detalle = json?.error?.message ?? json?.message ?? ''
-    } catch {
-      detalle = ''
-    }
-    throw new ErrorPrediccion(detalle || MENSAJES_ERROR[codigo] || 'Error desconocido', { codigo })
-  }
-
-  const data = await respuesta.json()
-
-  if (data.accion !== 'generar_pdf' || !data.html) {
-    throw new ErrorPrediccion(
-      'El servicio no retorno un reporte PDF valido.',
-      { codigo: 'failed-precondition' },
-    )
-  }
-
+/**
+ * Convierte el HTML del reporte en un PDF A4 de una página y lo descarga.
+ *
+ * @param {string} html documento completo con el reporte.
+ * @param {string} predictionId identificador de la predicción.
+ * @returns {Promise<void>} resuelve cuando el navegador inicia la descarga.
+ */
+async function descargarReporte(html, predictionId) {
   const html2canvas = (await import('html2canvas')).default
   const { jsPDF } = await import('jspdf')
 
-  // Insertar temporalmente el HTML en el DOM para capturarlo.
+  // El reporte es un documento completo: se separa el CSS del cuerpo para
+  // insertar ambos dentro de un contenedor del documento actual, en lugar de
+  // delegar el analisis del HTML al innerHTML del navegador.
+  const documento = new DOMParser().parseFromString(html, 'text/html')
+  const estilos = Array.from(documento.querySelectorAll('style'))
+    .map((hoja) => hoja.textContent ?? '')
+    .join('\n')
+
   const tempDiv = document.createElement('div')
-  tempDiv.innerHTML = data.html
-  tempDiv.style.position = 'absolute'
-  tempDiv.style.left = '-9999px'
-  tempDiv.style.top = '-9999px'
+  const hojaEstilos = document.createElement('style')
+  hojaEstilos.textContent = estilos
+  tempDiv.appendChild(hojaEstilos)
+  for (const nodo of Array.from(documento.body.childNodes)) {
+    tempDiv.appendChild(document.importNode(nodo, true))
+  }
+
+  // El ancho explicito importa: sin el, el div se ajusta al contenido y la
+  // captura sale con una escala errática, con el PDF en blanco o deformado.
+  tempDiv.style.position = 'fixed'
+  tempDiv.style.left = '-10000px'
+  tempDiv.style.top = '0'
+  tempDiv.style.width = `${ANCHO_A4_PX}px`
+  tempDiv.style.background = '#ffffff'
   document.body.appendChild(tempDiv)
 
   try {
     const canvas = await html2canvas(tempDiv, {
       scale: 2, // mayor resolucion
+      backgroundColor: '#ffffff',
       useCORS: true,
       letterRendering: false,
+      windowWidth: ANCHO_A4_PX,
     })
+
+    if (!canvas.width || !canvas.height) {
+      throw new Error('la captura del reporte salió vacía')
+    }
 
     const pdf = new jsPDF('p', 'mm', 'a4') // formato A4, orientacion vertical
 
@@ -121,4 +117,62 @@ export async function compartirPrediccionPDF(predictionId) {
     // Limpiar el div temporal
     document.body.removeChild(tempDiv)
   }
+}
+
+/**
+ * Genera y descarga un PDF con la información de la predicción.
+ *
+ * Pide al backend el reporte ya formateado en HTML y lo convierte en un PDF
+ * A4 de una página con html2canvas + jsPDF. La descarga la dispara el
+ * navegador del usuario.
+ *
+ * Flujo:
+ *   1. POST {VITE_API_BASE_URL}{VITE_API_PREDICT_PATH}/{id}/share
+ *      -> { html, accion: 'generar_pdf' }
+ *   2. el HTML se inserta en un contenedor temporal fuera de pantalla
+ *   3. html2canvas(contenedor) -> imagen PNG de la página
+ *   4. jsPDF -> insertar la imagen
+ *   5. pdf.save() -> dispara la descarga del usuario
+ *
+ * @param {string} predictionId identificador de la predicción.
+ * @returns {Promise<void>} resuelve cuando el navegador inicia la descarga.
+ */
+export async function compartirPrediccionPDF(predictionId) {
+  if (!predictionId) {
+    throw new ErrorPrediccion(
+      'No hay una predicción identificada para generar el reporte PDF.',
+      { codigo: 'failed-precondition' },
+    )
+  }
+
+  const url = urlReporte(predictionId)
+
+  const token = obtenerToken()
+  if (!token) {
+    throw new ErrorPrediccion(
+      'No hay una sesión vigente para compartir la predicción. Inicia sesión nuevamente.',
+      { codigo: 'unauthenticated' },
+    )
+  }
+
+  const respuesta = await pedir(url, {
+    method: 'POST',
+    headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+  })
+
+  if (!respuesta.ok) {
+    const { codigo, mensaje } = await leerError(respuesta)
+    throw new ErrorPrediccion(mensaje, { codigo })
+  }
+
+  const data = await leerJson(respuesta, 'La respuesta del servicio no es JSON válido.')
+
+  if (data?.accion !== 'generar_pdf' || !data.html) {
+    throw new ErrorPrediccion(
+      'El servicio no retornó un reporte PDF válido.',
+      { codigo: 'failed-precondition' },
+    )
+  }
+
+  await descargarReporte(data.html, predictionId)
 }
